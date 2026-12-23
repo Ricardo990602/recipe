@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>做菜用量本</title>
+<link rel="manifest" href="manifest.json">
+<link rel="icon" href="icon-192.png">
+<meta name="theme-color" content="#1f6b47">
+<meta name="claude:search" content="记录每次做菜各种食材用量的小本子。按菜名分组，可以照上次的用量再记一次。适合手机使用的菜谱记录工具。">
+<style>
+:root{color-scheme:light;--bg:#eef3ee;--card:#fff;--ink:#17261d;--sub:#586b5f;--line:#cbd8ce;--accent:#1f6b47;--on:#fff;--warn:#a8321f;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#101813;--card:#19241d;--ink:#e6efe8;--sub:#9db0a3;--line:#33453a;--accent:#7ccfa3;--on:#0c1a12;--warn:#ff9a85}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#101813;--card:#19241d;--ink:#e6efe8;--sub:#9db0a3;--line:#33453a;--accent:#7ccfa3;--on:#0c1a12;--warn:#ff9a85}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 system-ui,"PingFang SC",sans-serif}
+main{max-width:34rem;margin:auto;padding:20px 16px 40px}
+h1{margin:0 0 12px;font-size:1.6rem}
+input,textarea,button{font:inherit;color:inherit;border:1px solid var(--line);border-radius:8px;background:var(--card);padding:9px 10px;min-width:0}
+input,textarea{width:100%}
+button{cursor:pointer}
+.main{background:var(--accent);color:var(--on);border-color:var(--accent);width:100%;font-weight:600;margin-top:12px}
+.row{display:grid;grid-template-columns:1fr 7rem 2.6rem;gap:6px;margin-bottom:6px}
+label{display:block;margin:10px 0 4px;color:var(--sub)}
+details{background:var(--card);border:1px solid var(--line);border-radius:10px;margin-top:10px;padding:10px 12px}
+summary{font-weight:600;cursor:pointer}
+.rec{border-top:1px solid var(--line);margin-top:8px;padding-top:8px}
+.ing{display:flex;justify-content:space-between;gap:12px;border-bottom:1px dotted var(--line)}
+.sub{color:var(--sub);font-size:.9rem}
+.acts{display:flex;gap:8px;margin-top:8px}
+.del{color:var(--warn)}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.chips button{padding:4px 12px;border-radius:99px}
+.pick{width:100%;text-align:left;color:var(--sub);margin-top:6px}
+dialog{width:min(32rem,92vw);max-height:75vh;border:1px solid var(--line);border-radius:14px;background:var(--bg);color:var(--ink);padding:14px}
+dialog::backdrop{background:rgba(0,0,0,.45)}
+.new{display:flex;gap:6px;margin:12px 0 8px}
+.new button{white-space:nowrap}
+</style>
+</head>
+<body>
+<main>
+<h1>做菜用量本</h1>
+<p class="sub" id="status">正在读取记录…</p>
+<form id="form">
+<label for="dish">菜名</label><input id="dish" placeholder="例如：红烧肉" required>
+<label>食材和用量</label><div id="rows"></div>
+<button type="button" id="add">添加食材</button>
+<label>调料和用量</label><div id="srows"></div>
+<button type="button" class="pick" id="pick" aria-haspopup="dialog">选择调料 ▾</button>
+<label for="note">口感和下次调整</label><textarea id="note" rows="2" placeholder="例如：偏甜，下次少放糖"></textarea>
+<button class="main" id="save" disabled>保存这次记录</button>
+</form>
+<dialog id="menu" aria-label="选择调料">
+<div class="chips" id="chips"></div>
+<div class="new"><input id="newName" placeholder="新调料名称" aria-label="新调料名称"><button type="button" id="newAdd">添加调料</button></div>
+<p class="sub" id="menuMsg"></p>
+<button type="button" id="close">关闭</button>
+</dialog>
+<input id="search" placeholder="搜索菜名" style="margin-top:28px">
+<div id="list"></div>
+<div class="acts"><button type="button" id="backup">导出备份</button><button type="button" id="restore">导入备份</button></div>
+<input type="file" id="file" accept=".json,application/json" hidden>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const el=(tag,text,cls)=>{const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e};
+let records=[],col=null;
+const KEY='recipe-log';
+
+const SEASONINGS=['盐','白糖','冰糖','生抽','老抽','蚝油','料酒','香醋','陈醋','豆瓣酱','食用油','香油','淀粉','胡椒粉','鸡精','花椒','八角','葱','姜','蒜','干辣椒'];
+const isSeasoning=i=>i.type?i.type==='s':SEASONINGS.includes(i.name);
+function addRow(name='',amount='',box='rows'){
+  const row=el('div','','row'),a=el('input'),b=el('input'),x=el('button','✕');
+  const kind=box==='srows'?'调料':'食材';
+  a.placeholder=kind;a.value=name;a.setAttribute('aria-label',kind+'名称');
+  b.placeholder='如 500克';b.value=amount;b.setAttribute('aria-label','用量');
+  x.type='button';x.setAttribute('aria-label','删除这一行');x.onclick=()=>row.remove();
+  row.append(a,b,x);$(box).append(row);return b;
+}
+function reset(){$('form').reset();$('rows').textContent='';$('srows').textContent='';addRow();addRow()}
+let mine=null;
+const learn=n=>{if(n&&!SEASONINGS.includes(n))SEASONINGS.push(n)};
+function choose(n){
+  $('menu').close();
+  const old=[...$('srows').children].find(r=>r.querySelector('input').value.trim()===n);
+  (old?old.querySelectorAll('input')[1]:addRow(n,'','srows')).focus();
+}
+$('pick').onclick=()=>{
+  $('chips').textContent='';$('newName').value='';$('menuMsg').textContent='';
+  SEASONINGS.forEach(n=>{const c=el('button',n);c.type='button';c.onclick=()=>choose(n);$('chips').append(c)});
+  $('menu').showModal();
+};
+$('close').onclick=()=>$('menu').close();
+async function addSeasoning(){
+  const n=$('newName').value.trim();
+  if(!n)return;
+  if(!SEASONINGS.includes(n)){
+    try{
+      if(mine)await mine.doc('s'+Date.now()).set({name:n});
+      else{const saved=JSON.parse(localStorage.getItem(KEY+'-s'))||[];localStorage.setItem(KEY+'-s',JSON.stringify([...saved,n]))}
+    }catch(e){$('menuMsg').textContent='添加失败，请再试一次。';return}
+    learn(n);
+  }
+  choose(n);
+}
+$('newAdd').onclick=addSeasoning;
+$('newName').onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing){e.preventDefault();addSeasoning()}};
+
+function render(){
+  const q=$('search').value.trim(),open=new Set([...document.querySelectorAll('details[open]')].map(d=>d.dataset.dish));
+  const groups=new Map();
+  [...records].sort((a,b)=>b.time-a.time).forEach(r=>{if(r.dish.includes(q))(groups.get(r.dish)||groups.set(r.dish,[]).get(r.dish)).push(r)});
+  $('list').textContent='';
+  if(!groups.size)$('list').append(el('p',q?'没有找到这道菜。':'还没有记录。做完菜后在上面记第一笔吧。','sub'));
+  groups.forEach((items,dish)=>{
+    const d=el('details');d.dataset.dish=dish;d.open=open.has(dish);
+    d.append(el('summary',dish+'（'+items.length+'次）'));
+    items.forEach(r=>{
+      const box=el('div','','rec');
+      box.append(el('div',new Date(r.time).toLocaleDateString('zh-CN'),'sub'));
+      [['食材',r.items.filter(i=>!isSeasoning(i))],['调料',r.items.filter(isSeasoning)]].forEach(([title,list])=>{
+        if(!list.length)return;box.append(el('strong',title));
+        list.forEach(i=>{const line=el('div','','ing');line.append(el('span',i.name),el('span',i.amount));box.append(line)});
+      });
+      if(r.note)box.append(el('div',r.note,'sub'));
+      const acts=el('div','','acts'),copy=el('button','照这次再记'),del=el('button','删除','del');
+      copy.onclick=()=>{
+        $('dish').value=r.dish;$('note').value='';$('rows').textContent='';$('srows').textContent='';
+        r.items.forEach(i=>addRow(i.name,i.amount,isSeasoning(i)?'srows':'rows'));
+        $('form').scrollIntoView();
+      };
+      del.onclick=async()=>{
+        if(!del.dataset.sure){del.dataset.sure=1;del.textContent='再点一次确认删除';return}
+        try{
+          if(col)await col.doc(r.id).delete();
+          else{const next=records.filter(x=>x.id!==r.id);localStorage.setItem(KEY,JSON.stringify(next));records=next;render()}
+        }catch(e){$('status').textContent='删除失败，请稍后再试。'}
+      };
+      acts.append(copy,del);box.append(acts);d.append(box);
+    });
+    $('list').append(d);
+  });
+}
+
+$('add').onclick=()=>addRow();
+$('search').oninput=render;
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const read=(box,type)=>[...$(box).children].map(r=>{const [a,b]=r.querySelectorAll('input');return{name:a.value.trim(),amount:b.value.trim(),type}}).filter(i=>i.name);
+  const items=[...read('rows','f'),...read('srows','s')];
+  const dish=$('dish').value.trim();
+  if(!dish||!items.length){$('status').textContent='请填写菜名和至少一种食材或调料。';return}
+  const rec={dish,items,note:$('note').value.trim(),time:Date.now()},id='r'+rec.time;
+  $('save').disabled=true;
+  try{
+    if(col)await col.doc(id).set(rec);
+    else{const next=[...records,{id,...rec}];localStorage.setItem(KEY,JSON.stringify(next));records=next;render()}
+    reset();$('status').textContent='已保存「'+dish+'」。';
+  }catch(err){$('status').textContent='保存失败，内容还在，请再试一次。'}
+  $('save').disabled=false;
+};
+
+function ready(msg){$('status').textContent=msg;$('save').disabled=false;render()}
+function local(){
+  try{records=JSON.parse(localStorage.getItem(KEY))||[]}catch(e){records=[]}
+  try{(JSON.parse(localStorage.getItem(KEY+'-s'))||[]).forEach(learn)}catch(e){}
+  ready('记录只保存在这台设备的浏览器里。');
+}
+(async()=>{
+  try{
+    const db=window.claude&&await claude.use('db'),user=db&&await claude.use('user'),uid=user&&await user.id();
+    if(!uid)return local();
+    col=db.collection('data/users/'+uid);
+    mine=db.collection('data/users/'+uid+'/lists/seasonings');
+    mine.onSnapshot(s=>{s.docs.forEach(d=>learn(d.data().name));render()},
+      ()=>{$('status').textContent='读取自定义调料失败，请重新打开页面。'});
+    col.onSnapshot(s=>{records=s.docs.map(d=>({...d.data(),id:d.id}));ready('')},
+      ()=>{$('status').textContent='读取记录失败，请重新打开页面。'});
+  }catch(e){local()}
+})();
+reset();
+
+$('backup').onclick=()=>{
+  const data={records,seasonings:JSON.parse(localStorage.getItem(KEY+'-s')||'[]')};
+  const a=el('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+  a.download='做菜用量本备份.json';a.click();
+};
+$('restore').onclick=()=>$('file').click();
+$('file').onchange=async()=>{
+  try{
+    const d=JSON.parse(await $('file').files[0].text());
+    if(!Array.isArray(d.records)||!d.records.every(r=>r.id&&r.dish&&Array.isArray(r.items)))throw 0;
+    const all=new Map([...records,...d.records].map(r=>[r.id,r]));
+    const names=[...new Set([...JSON.parse(localStorage.getItem(KEY+'-s')||'[]'),...(d.seasonings||[])])];
+    localStorage.setItem(KEY,JSON.stringify([...all.values()]));
+    localStorage.setItem(KEY+'-s',JSON.stringify(names));
+    records=[...all.values()];names.forEach(learn);render();$('status').textContent='备份已导入。';
+  }catch(e){$('status').textContent='导入失败，请选择本应用导出的备份文件。'}
+  $('file').value='';
+};
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>
